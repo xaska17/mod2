@@ -1,0 +1,51 @@
+name: Compilar mod
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Buscar el mod
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/mod" salida
+          mejor=""; version=""
+          while IFS= read -r -d '' z; do
+            v=$(unzip -p "$z" gradle.properties 2>/dev/null | sed -n 's/^mod_version=//p' | tr -d '\r') || true
+            echo "Zip encontrado: $z (version ${v:-ninguna})"
+            if [ -n "$v" ] && [ "$(printf '%s\n%s\n' "$version" "$v" | sort -V | tail -n 1)" = "$v" ]; then mejor="$z"; version="$v"; fi
+          done < <(find . -name '*.zip' -not -path './.git/*' -print0)
+          if [ -n "$mejor" ]; then
+            unzip -q -o "$mejor" -d "$RUNNER_TEMP/mod"
+            carpeta="$RUNNER_TEMP/mod"
+          else
+            g=$(find . -name gradlew -not -path './.git/*' -print -quit)
+            if [ -z "$g" ]; then
+              echo "No esta el mod en el repositorio. Archivos que hay:" | tee salida/build.log
+              find . -not -path './.git/*' -type f | head -n 100 | tee -a salida/build.log
+              echo "::error::No encuentro shinobi-mod.zip en el repositorio. Subelo y vuelve a probar."
+              exit 1
+            fi
+            carpeta=$(cd "$(dirname "$g")" && pwd)
+          fi
+          echo "Se compila: $carpeta ${version}"
+          echo "CARPETA=$carpeta" >> "$GITHUB_ENV"
+      - name: Compilar
+        shell: bash
+        run: |
+          cd "$CARPETA"
+          bash gradlew build --no-configuration-cache 2>&1 | tee "$GITHUB_WORKSPACE/salida/build.log"
+          cp build/libs/*.jar "$GITHUB_WORKSPACE/salida/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shinobi-jar
+          path: salida/*.jar
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: registro-error
+          path: salida/build.log
